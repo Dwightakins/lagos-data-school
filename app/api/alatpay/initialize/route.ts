@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { resolvePaymentType } from "@/lib/payments/pricing";
 import { getAlatpayConfig } from "@/lib/payments/alatpay";
 import { getExpectedPaymentAmount } from "@/lib/payment-config";
+import { pickOpenCohortId } from "@/lib/cohorts";
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Unknown error";
@@ -70,11 +71,13 @@ export async function POST(request: Request) {
     }
 
     // Any active enrollment (including old rows with NULL status) blocks a new purchase.
+    // Finished enrollments (completed_at set) no longer block a new purchase.
     const { data: activeEnrollments } = await admin
       .from("enrollments")
       .select("course_id")
       .eq("user_id", userId)
-      .or("status.eq.active,status.is.null");
+      .or("status.eq.active,status.is.null")
+      .is("completed_at", null);
 
     if (activeEnrollments && activeEnrollments.length > 0) {
       const sameCourse = (activeEnrollments as Array<{ course_id: string }>)
@@ -91,6 +94,16 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "You are already enrolled in a course. Complete your current course before enrolling in another." },
         { status: 403 }
+      );
+    }
+
+    // Every course runs in an admin-created cohort. The student is placed automatically, so a
+    // course with no open cohort (or no free seats) cannot be bought yet.
+    const cohortId = await pickOpenCohortId(admin, courseIds[0]);
+    if (!cohortId) {
+      return NextResponse.json(
+        { error: "Enrollment for this course is not open right now. Please check back when the next cohort opens." },
+        { status: 409 }
       );
     }
 

@@ -1,23 +1,26 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { requireAdmin } from "@/lib/api-auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export async function GET() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await requireAdmin();
+  if (!auth.ok) return auth.response;
 
   const admin = createAdminClient();
-  const { data: caller } = await admin.from("users").select("role").eq("id", user.id).single();
-  if ((caller as { role?: string } | null)?.role !== "admin") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
   const { data, error } = await admin
     .from("certificates")
-    .select("id, issued_at, status, revoke_reason, certificate_number, users(full_name, email), courses(title)")
+    .select("id, user_id:student_id, course_id, issued_at, status, revoke_reason, certificate_number, cohort_id, users(full_name, email), courses(title), cohorts(name)")
     .order("issued_at", { ascending: false });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ certificates: data ?? [] });
+
+  const certificates = ((data ?? []) as Array<Record<string, unknown> & { cohorts: unknown }>).map((c) => {
+    const cohort = Array.isArray(c.cohorts) ? c.cohorts[0] : c.cohorts;
+    return {
+      ...c,
+      cohort_name: (cohort as { name?: string } | null)?.name ?? null,
+    };
+  });
+
+  return NextResponse.json({ certificates });
 }

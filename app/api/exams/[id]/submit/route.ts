@@ -69,7 +69,7 @@ export async function POST(
   const passed = score >= examRow.pass_score;
 
   const { error: attemptError } = await admin.from("exam_attempts").insert({
-    student_id: user.id,
+    user_id: user.id,
     exam_id: examId,
     score,
     passed,

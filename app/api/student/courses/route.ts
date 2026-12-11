@@ -27,7 +27,7 @@ export async function GET() {
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("enrollments")
-    .select("id, course_id, enrolled_at, type, courses(title, slug, description, duration, thumbnail_url, cover_image_url)")
+    .select("id, course_id, enrolled_at, completed_at, type, courses(title, slug, description, duration, thumbnail_url, cover_image_url)")
     .eq("user_id", user.id)
     .or("status.eq.active,status.is.null")
     .or("payment_status.eq.paid,payment_status.is.null")

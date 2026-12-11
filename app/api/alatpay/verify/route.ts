@@ -1,19 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { assignStudentId } from "@/lib/student-id";
 import { sendOnboardingEmail } from "@/lib/emails/onboarding";
 import { verifyAlatpayTransaction } from "@/lib/payments/alatpay";
 import { getExpectedPaymentAmount } from "@/lib/payment-config";
 import { resolvePaymentType, markScholarshipPaid } from "@/lib/payments/pricing";
+import { claimCohortSeat, releaseCohortSeat } from "@/lib/cohorts";
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Unknown error";
 }
 
 export async function POST(req: NextRequest) {
+  // Identity comes from the session, never from the request body.
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    return NextResponse.json({ error: "Please log in to continue." }, { status: 401 });
+  }
+
   let body: {
     reference?: string;
-    userId?: string;
     courseIds?: string[];
     courseId?: string;
   };
@@ -24,10 +32,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
   }
 
-  const { reference, userId } = body;
+  const { reference } = body;
+  const userId = user.id;
   const courseIds = body.courseIds ?? (body.courseId ? [body.courseId] : []);
 
-  if (!reference || !userId || courseIds.length === 0) {
+  if (!reference || courseIds.length === 0) {
     return NextResponse.json({ error: "Missing required fields." }, { status: 400 });
   }
 
@@ -99,11 +108,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Only unfinished enrollments block a new one. A finished course can be bought again.
     const { data: existingEnrollments } = await admin
       .from("enrollments")
       .select("course_id")
       .eq("user_id", userId)
-      .in("course_id", courseIds);
+      .in("course_id", courseIds)
+      .is("completed_at", null);
 
     const alreadyEnrolledIds = new Set(
       (existingEnrollments ?? []).map((e: { course_id: string }) => e.course_id)
@@ -112,16 +123,22 @@ export async function POST(req: NextRequest) {
     const coursesToEnroll = courseIds.filter((id) => !alreadyEnrolledIds.has(id));
 
     if (coursesToEnroll.length > 0) {
-      const enrollmentRows = coursesToEnroll.map((courseId) => ({
-        user_id: userId,
-        course_id: courseId,
-        type: paymentType,
-        status: "active",
-        payment_status: "paid",
-      }));
+      const enrollmentRows = await Promise.all(
+        coursesToEnroll.map(async (courseId) => ({
+          user_id: userId,
+          course_id: courseId,
+          cohort_id: await claimCohortSeat(admin, courseId),
+          type: paymentType,
+          status: "active",
+          payment_status: "paid",
+        }))
+      );
 
       const { error: enrollError } = await admin.from("enrollments").insert(enrollmentRows);
       if (enrollError) {
+        for (const row of enrollmentRows) {
+          if (row.cohort_id) await releaseCohortSeat(admin, row.cohort_id);
+        }
         console.error("[alatpay/verify] Enrollment insert error:", enrollError);
         throw new Error(`Could not save enrollment: ${enrollError.message}`);
       }
@@ -167,7 +184,7 @@ export async function POST(req: NextRequest) {
     // Only email on the first successful verification of this reference
     // (the webhook or a retried verify call may have already handled it).
     if (studentEmail && !existingPayment) {
-      void sendOnboardingEmail({
+      await sendOnboardingEmail({
         to: studentEmail,
         studentName,
         courseName: primaryTitle || courseIds[0],

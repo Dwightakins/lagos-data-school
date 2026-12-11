@@ -1,16 +1,25 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Award, Plus, X, AlertTriangle, CheckCircle, RotateCcw, Trash2 } from "lucide-react";
+import { Award, Plus, X, AlertTriangle, CheckCircle, RotateCcw, Trash2, Search } from "lucide-react";
 
 interface CertRow {
   id: string;
+  user_id: string;
+  course_id: string;
   issued_at: string;
   status: string | null;
   revoke_reason: string | null;
   certificate_number: string | null;
+  cohort_id: string | null;
+  cohort_name: string | null;
   users: { full_name: string | null; email: string | null } | null;
   courses: { title: string } | null;
+}
+
+interface CohortOption {
+  id: string;
+  name: string;
 }
 
 interface Student {
@@ -28,7 +37,13 @@ export default function AdminCertificatesPage() {
   const [certs, setCerts] = useState<CertRow[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
+  const [cohorts, setCohorts] = useState<CohortOption[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searchText, setSearchText] = useState("");
+  const [filterStudent, setFilterStudent] = useState("");
+  const [filterCourse, setFilterCourse] = useState("");
+  const [filterCohort, setFilterCohort] = useState("");
+  const [filterStatus, setFilterStatus] = useState("");
   const [showIssueModal, setShowIssueModal] = useState(false);
   const [issueStudentId, setIssueStudentId] = useState("");
   const [issueCourseId, setIssueCourseId] = useState("");
@@ -39,12 +54,46 @@ export default function AdminCertificatesPage() {
   const [revoking, setRevoking] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  // Filters apply to the loaded list. All filters combine (AND).
+  const q = searchText.trim().toLowerCase();
+  const filteredCerts = certs.filter((cert) => {
+    if (q) {
+      const haystack = [
+        cert.users?.full_name ?? "",
+        cert.users?.email ?? "",
+        cert.certificate_number ?? "",
+      ].join(" ").toLowerCase();
+      if (!haystack.includes(q)) return false;
+    }
+    if (filterStudent && cert.user_id !== filterStudent) return false;
+    if (filterCourse && cert.course_id !== filterCourse) return false;
+    if (filterCohort && cert.cohort_id !== filterCohort) return false;
+    if (filterStatus === "revoked" && cert.status !== "revoked") return false;
+    if (filterStatus === "active" && cert.status === "revoked") return false;
+    return true;
+  });
+  const filtersActive = !!(q || filterStudent || filterCourse || filterCohort || filterStatus);
+
+  function clearFilters() {
+    setSearchText("");
+    setFilterStudent("");
+    setFilterCourse("");
+    setFilterCohort("");
+    setFilterStatus("");
+  }
+
   const load = useCallback(async () => {
-    const [certsRes, studentsRes, coursesRes] = await Promise.all([
+    const [certsRes, studentsRes, coursesRes, cohortsRes] = await Promise.all([
       fetch("/api/admin/certificates/list"),
       fetch("/api/admin/students"),
       fetch("/api/admin/courses"),
+      fetch("/api/admin/cohorts"),
     ]);
+
+    if (cohortsRes.ok) {
+      const j = await cohortsRes.json() as { cohorts: CohortOption[] };
+      setCohorts(j.cohorts ?? []);
+    }
 
     if (certsRes.ok) {
       const j = await certsRes.json() as { certificates: CertRow[] };
@@ -131,7 +180,11 @@ export default function AdminCertificatesPage() {
         <div>
           <h1 className="text-2xl font-bold text-foreground">Certificates</h1>
           <p className="text-muted-foreground text-[14px] mt-1">
-            {loading ? "Loading…" : `${certs.length} certificate${certs.length !== 1 ? "s" : ""} issued`}
+            {loading
+              ? "Loading…"
+              : filtersActive
+                ? `${filteredCerts.length} of ${certs.length} certificate${certs.length !== 1 ? "s" : ""} shown`
+                : `${certs.length} certificate${certs.length !== 1 ? "s" : ""} issued`}
           </p>
         </div>
         <button
@@ -146,6 +199,49 @@ export default function AdminCertificatesPage() {
       {successMsg && (
         <div className="mb-4 flex items-center gap-2 bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded-xl text-[13px] font-medium">
           <CheckCircle className="w-4 h-4 shrink-0" /> {successMsg}
+        </div>
+      )}
+
+      {!loading && certs.length > 0 && (
+        <div className="mb-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+          <div className="relative md:col-span-2 xl:col-span-2">
+            <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Search by name, email or certificate number"
+              className="w-full border border-border rounded-xl pl-9 pr-3 py-2.5 text-[13px] bg-background focus:outline-none"
+            />
+          </div>
+          <select value={filterStudent} onChange={(e) => setFilterStudent(e.target.value)} className="border border-border rounded-xl px-3 py-2.5 text-[13px] bg-background focus:outline-none">
+            <option value="">All students</option>
+            {students.map((s) => (
+              <option key={s.id} value={s.id}>{s.full_name || s.email || s.id}</option>
+            ))}
+          </select>
+          <select value={filterCohort} onChange={(e) => setFilterCohort(e.target.value)} className="border border-border rounded-xl px-3 py-2.5 text-[13px] bg-background focus:outline-none">
+            <option value="">All cohorts</option>
+            {cohorts.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+          <select value={filterCourse} onChange={(e) => setFilterCourse(e.target.value)} className="border border-border rounded-xl px-3 py-2.5 text-[13px] bg-background focus:outline-none">
+            <option value="">All courses</option>
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>{c.title}</option>
+            ))}
+          </select>
+          <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="border border-border rounded-xl px-3 py-2.5 text-[13px] bg-background focus:outline-none">
+            <option value="">All statuses</option>
+            <option value="active">Active</option>
+            <option value="revoked">Revoked</option>
+          </select>
+          {filtersActive && (
+            <button type="button" onClick={clearFilters} className="md:col-span-2 xl:col-span-5 justify-self-start text-[13px] font-semibold text-brand hover:underline">
+              Clear filters
+            </button>
+          )}
         </div>
       )}
 
@@ -176,7 +272,13 @@ export default function AdminCertificatesPage() {
                       ))}
                     </tr>
                   ))
-                : certs.map((cert) => {
+                : filteredCerts.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-5 py-10 text-center text-[13px] text-muted-foreground">
+                      No certificates match these filters.
+                    </td>
+                  </tr>
+                ) : filteredCerts.map((cert) => {
                     const isRevoked = cert.status === "revoked";
                     const studentName = Array.isArray(cert.users) ? (cert.users[0] as { full_name: string | null })?.full_name : cert.users?.full_name;
                     const studentEmail = Array.isArray(cert.users) ? (cert.users[0] as { email: string | null })?.email : cert.users?.email;

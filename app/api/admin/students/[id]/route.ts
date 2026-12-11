@@ -1,15 +1,10 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { requireAdmin } from "@/lib/api-auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 async function assertAdmin() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
-  const admin = createAdminClient();
-  const { data } = await admin.from("users").select("role").eq("id", user.id).single();
-  if ((data as { role?: string } | null)?.role !== "admin") return null;
-  return admin;
+  const auth = await requireAdmin();
+  return auth.ok ? createAdminClient() : null;
 }
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -43,13 +38,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 }
 
 export async function PATCH(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await requireAdmin();
+  if (!auth.ok) return auth.response;
 
   const admin = createAdminClient();
-  const { data: caller } = await admin.from("users").select("role").eq("id", user.id).single();
-  if ((caller as { role?: string } | null)?.role !== "admin") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const { id } = await params;
   const body = await _req.json() as Record<string, unknown>;
@@ -67,7 +59,7 @@ export async function PATCH(_req: Request, { params }: { params: Promise<{ id: s
 
   // If adding an admin note
   if (typeof body.adminNote === "string" && body.adminNote.trim()) {
-    await admin.from("student_notes").insert({ student_id: id, admin_id: user.id, note: body.adminNote.trim() });
+    await admin.from("student_notes").insert({ student_id: id, admin_id: auth.userId, note: body.adminNote.trim() });
   }
 
   // Password reset — send reset email via Supabase Auth Admin
@@ -83,13 +75,10 @@ export async function PATCH(_req: Request, { params }: { params: Promise<{ id: s
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await requireAdmin();
+  if (!auth.ok) return auth.response;
 
   const admin = createAdminClient();
-  const { data: caller } = await admin.from("users").select("role").eq("id", user.id).single();
-  if ((caller as { role?: string } | null)?.role !== "admin") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const { id } = await params;
   const { error } = await admin.auth.admin.deleteUser(id);

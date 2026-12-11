@@ -56,10 +56,21 @@ export interface Lesson {
   created_at: string;
 }
 
+export interface Cohort {
+  id: string;
+  name: string;
+  start_date: string | null;
+  end_date: string | null;
+  capacity: number | null;
+  status: "open" | "in_progress" | "completed";
+  created_at: string;
+}
+
 export interface Enrollment {
   id: string;
   user_id: string;
   course_id: string;
+  cohort_id?: string | null;
   payment_reference?: string;
   payment_status: "pending" | "paid" | "failed";
   status: string;

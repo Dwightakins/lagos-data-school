@@ -4,6 +4,7 @@ import { verifyAlatpayTransaction } from "@/lib/payments/alatpay";
 import { getScholarshipFee } from "@/lib/scholarship/fee";
 import { assignStudentId } from "@/lib/student-id";
 import { sendOnboardingEmail } from "@/lib/emails/onboarding";
+import { claimCohortSeat, releaseCohortSeat } from "@/lib/cohorts";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -60,6 +61,7 @@ export async function hasOtherActiveEnrollment(
     .eq("user_id", userId)
     .neq("course_id", courseId)
     .or("status.eq.active,status.is.null")
+    .is("completed_at", null)
     .limit(1);
   return Array.isArray(data) && data.length > 0;
 }
@@ -223,11 +225,14 @@ export async function completeScholarshipPayment(
   // 6. Enrollment. Look first so a repeat never creates a second row, even if the database
   //    has no unique (user_id, course_id) constraint. If the row exists, make sure it is
   //    active and paid. A unique-violation on insert (a concurrent call) is also harmless.
+  // Only an unfinished enrollment counts. A finished one is not reused: a repeat purchase
+  // starts a new enrollment in the cohort that is open now.
   const { data: existingEnrollment } = await admin
     .from("enrollments")
     .select("id")
     .eq("user_id", userId)
     .eq("course_id", row.course_id)
+    .is("completed_at", null)
     .limit(1)
     .maybeSingle();
 
@@ -237,13 +242,19 @@ export async function completeScholarshipPayment(
       .update({ status: "active", payment_status: "paid" })
       .eq("id", (existingEnrollment as { id: string }).id);
   } else {
+    const cohortId = await claimCohortSeat(admin, row.course_id);
     const { error: enrollError } = await admin.from("enrollments").insert({
       user_id: userId,
       course_id: row.course_id,
+      cohort_id: cohortId,
       type: "scholarship",
       status: "active",
       payment_status: "paid",
     });
+    if (enrollError && cohortId) {
+      // The seat was claimed but no enrollment was saved, so give it back.
+      await releaseCohortSeat(admin, cohortId);
+    }
     const enrollCode = (enrollError as { code?: string } | null)?.code;
     const enrollMessage = (enrollError as { message?: string } | null)?.message ?? "";
     if (enrollError && enrollCode !== "23505" && !enrollMessage.includes("duplicate")) {

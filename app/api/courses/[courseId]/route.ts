@@ -16,8 +16,10 @@ export async function GET(
     .from("courses")
     .select("id, title, slug, description, price, duration, cover_image_url, published")
     .eq("id", courseId)
+    .eq("published", true)
     .maybeSingle();
 
+  // Unpublished (draft) courses are not public.
   if (courseError || !course) {
     return NextResponse.json({ error: "Course not found." }, { status: 404 });
   }

@@ -7,7 +7,7 @@ import Link from "next/link";
 import {
   LayoutDashboard, BookOpen, Users, GraduationCap, LogOut, Award,
   DollarSign, Megaphone, Tag, UserCheck, Mail, Sun, Moon, Menu, X, Settings,
-  MessageSquare, LifeBuoy, Inbox,
+  MessageSquare, LifeBuoy, Inbox, CalendarDays,
 } from "lucide-react";
 import { AppLogo } from "@/components/layout/logo";
 import { useTheme } from "@/components/theme-provider";
@@ -15,6 +15,7 @@ import { useTheme } from "@/components/theme-provider";
 const NAV = [
   { href: "/admin", label: "Dashboard", Icon: LayoutDashboard, exact: true },
   { href: "/admin/courses", label: "Courses", Icon: BookOpen },
+  { href: "/admin/cohorts", label: "Cohorts", Icon: CalendarDays },
   { href: "/admin/students", label: "Students", Icon: Users },
   { href: "/admin/scholarships", label: "Scholarships", Icon: GraduationCap },
   { href: "/admin/certificates", label: "Certificates", Icon: Award },

@@ -1,16 +1,11 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { requireAdmin } from "@/lib/api-auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { randomBytes } from "crypto";
 
 async function assertAdmin() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
-  const admin = createAdminClient();
-  const { data } = await admin.from("users").select("role").eq("id", user.id).single();
-  if ((data as { role?: string } | null)?.role !== "admin") return null;
-  return admin;
+  const auth = await requireAdmin();
+  return auth.ok ? createAdminClient() : null;
 }
 
 // POST /api/admin/certificates — manually issue a certificate

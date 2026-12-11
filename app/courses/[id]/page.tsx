@@ -158,7 +158,8 @@ export default async function CourseDetailPage({
 
   const [courseResult, modulesResult] = raceResult as Awaited<typeof fetchData>;
 
-  if (courseResult.error || !courseResult.data) {
+  // Draft (unpublished) courses are not public.
+  if (courseResult.error || !courseResult.data || (courseResult.data as Course).published !== true) {
     notFound();
   }
 

@@ -5,6 +5,7 @@ import { sendOnboardingEmail } from "@/lib/emails/onboarding";
 import { isValidAlatpaySignature, verifyAlatpayTransaction } from "@/lib/payments/alatpay";
 import { getExpectedPaymentAmount } from "@/lib/payment-config";
 import { resolvePaymentType, markScholarshipPaid } from "@/lib/payments/pricing";
+import { claimCohortSeat, releaseCohortSeat } from "@/lib/cohorts";
 import { completeScholarshipPayment } from "@/lib/scholarship/complete-payment";
 
 // ALATPay webhook payload (PascalCase), see docs "Setup Webhook URL".
@@ -98,7 +99,21 @@ export async function POST(req: NextRequest) {
       );
 
       if (verified.amountNaira < expectedAmount) {
-        console.error(`[alatpay/webhook] Amount mismatch: paid ₦${verified.amountNaira}, expected ₦${expectedAmount}`);
+        // Record the money as "underpaid" so an admin can see it and follow up. Status
+        // "underpaid" is not "paid", so it is excluded from revenue. Returning 200 stops
+        // ALATPay from retrying a payment that will never match the price.
+        console.error(`[alatpay/webhook] Amount mismatch: paid ₦${verified.amountNaira}, expected ₦${expectedAmount}`, { reference, userId });
+        await admin.from("payments").upsert(
+          {
+            user_id: userId,
+            course_id: courseIds[0],
+            amount: verified.amountNaira,
+            reference,
+            status: "underpaid",
+            provider: "alatpay",
+          },
+          { onConflict: "reference" }
+        );
         return NextResponse.json({ received: true });
       }
     }
@@ -128,11 +143,13 @@ export async function POST(req: NextRequest) {
       { onConflict: "reference" }
     );
 
+    // Only unfinished enrollments block a new one. A finished course can be bought again.
     const { data: existingEnrollments } = await admin
       .from("enrollments")
       .select("course_id")
       .eq("user_id", userId)
-      .in("course_id", courseIds);
+      .in("course_id", courseIds)
+      .is("completed_at", null);
 
     const alreadyEnrolledIds = new Set(
       (existingEnrollments ?? []).map((e: { course_id: string }) => e.course_id)
@@ -140,15 +157,25 @@ export async function POST(req: NextRequest) {
     const toEnroll = courseIds.filter((id) => !alreadyEnrolledIds.has(id));
 
     if (toEnroll.length > 0) {
-      await admin.from("enrollments").insert(
-        toEnroll.map((courseId) => ({
+      const enrollmentRows = await Promise.all(
+        toEnroll.map(async (courseId) => ({
           user_id: userId,
           course_id: courseId,
+          cohort_id: await claimCohortSeat(admin, courseId),
           type: paymentType,
           status: "active",
           payment_status: "paid",
         }))
       );
+      const { error: insertError } = await admin.from("enrollments").insert(enrollmentRows);
+      if (insertError) {
+        // Give back any seats that were claimed for rows that were not saved.
+        for (const row of enrollmentRows) {
+          if (row.cohort_id) await releaseCohortSeat(admin, row.cohort_id);
+        }
+        console.error("[alatpay/webhook] enrollment insert failed:", insertError);
+        return NextResponse.json({ error: "Retry" }, { status: 500 });
+      }
     }
 
     if (paymentType === "scholarship") {
@@ -177,7 +204,7 @@ export async function POST(req: NextRequest) {
       const p = profile as ProfileRow | null;
       if (p?.email) {
         const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "";
-        void sendOnboardingEmail({
+        await sendOnboardingEmail({
           to: p.email,
           studentName: p.full_name ?? "Student",
           courseName: primaryTitle || courseIds[0],

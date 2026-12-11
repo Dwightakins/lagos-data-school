@@ -156,7 +156,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background md:flex">
 
       {/* ── Mobile: top header bar ─────────────────────────────── */}
       <header className="fixed top-0 left-0 right-0 h-14 bg-foreground text-background flex items-center justify-between px-4 z-30 md:hidden border-b border-background/10">
@@ -171,8 +171,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </button>
       </header>
 
-      {/* ── Desktop sidebar (hidden on mobile) ─────────────────── */}
-      <aside className="hidden md:flex fixed top-0 left-0 h-screen w-64 bg-foreground text-background flex-col z-40">
+      {/* ── Desktop sidebar (hidden on mobile) — static column, scrolls with the page ── */}
+      <aside className="hidden md:flex md:static md:shrink-0 w-64 bg-foreground text-background flex-col">
         <div className="px-5 py-5 border-b border-background/10">
           <AppLogo size="md" onDark />
         </div>
@@ -185,7 +185,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {/* ── Main content area ──────────────────────────────────── */}
       {/* pt-14 clears mobile top header; pb-[60px] clears bottom nav */}
-      <div className="md:ml-64 min-h-screen pb-[60px] md:pb-0 pt-14 md:pt-0">
+      <div className="md:flex-1 md:min-w-0 min-h-screen pb-[60px] md:pb-0 pt-14 md:pt-0">
         {children}
       </div>
 

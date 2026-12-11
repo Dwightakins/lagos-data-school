@@ -74,23 +74,40 @@ export async function POST(request: Request) {
         const { data: allLessons } = await admin.from("lessons").select("id").in("module_id", allModuleIds);
         const allLessonIds = (allLessons ?? []).map((l: { id: string }) => l.id);
 
-        const { data: completedRows } = await admin
+        // Progress is measured for the unfinished run only: lessons completed before this run
+        // started (from an earlier run of the same course) do not count towards it.
+        const { data: openRun } = await admin
+          .from("enrollments")
+          .select("enrolled_at")
+          .eq("user_id", user.id)
+          .eq("course_id", courseId)
+          .is("completed_at", null)
+          .order("enrolled_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        const runStart = (openRun as { enrolled_at: string } | null)?.enrolled_at;
+
+        let progressQuery = admin
           .from("lesson_progress")
           .select("lesson_id")
           .eq("student_id", user.id)
           .eq("completed", true)
           .in("lesson_id", allLessonIds);
+        if (runStart) progressQuery = progressQuery.or(`completed_at.is.null,completed_at.gte.${new Date(runStart).toISOString()}`);
+        const { data: completedRows } = await progressQuery;
 
         const pct = allLessonIds.length > 0
           ? Math.round(((completedRows?.length ?? 0) / allLessonIds.length) * 100)
           : 0;
 
         // Update completion_percentage on enrollment
+        // Only the unfinished enrollment is updated; a finished earlier one keeps its record.
         await admin
           .from("enrollments")
           .update({ completion_percentage: pct })
           .eq("user_id", user.id)
-          .eq("course_id", courseId);
+          .eq("course_id", courseId)
+          .is("completed_at", null);
 
         if (pct === 100) {
           // Mark completed_at if not already set
@@ -162,7 +179,21 @@ export async function GET(request: Request) {
 
   if (progressError) return NextResponse.json({ error: progressError.message }, { status: 500 });
 
-  const rows = (progress ?? []) as LessonProgressRow[];
+  // Progress belongs to one run (enrollment). Lessons completed before that run started, in an
+  // earlier run of the same course, do not count. Without an enrollmentId, the latest run is used.
+  const enrollmentId = searchParams.get("enrollmentId");
+  let runQuery = admin
+    .from("enrollments")
+    .select("enrolled_at")
+    .eq("user_id", user.id)
+    .eq("course_id", courseId);
+  runQuery = enrollmentId ? runQuery.eq("id", enrollmentId) : runQuery.order("enrolled_at", { ascending: false }).limit(1);
+  const { data: runRow } = await runQuery.maybeSingle();
+  const runStartMs = runRow ? new Date((runRow as { enrolled_at: string }).enrolled_at).getTime() : null;
+
+  const rows = ((progress ?? []) as LessonProgressRow[]).filter((p) =>
+    runStartMs === null || p.completed_at === null || new Date(p.completed_at).getTime() >= runStartMs
+  );
   const completedSet = new Set(rows.filter((p) => p.completed).map((p) => p.lesson_id));
   const completedLessons = completedSet.size;
   const completionPercent = Math.round((completedLessons / totalLessons) * 100);

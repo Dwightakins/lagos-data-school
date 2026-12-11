@@ -10,6 +10,7 @@ interface EnrolledCourse {
   id: string;
   course_id: string;
   enrolled_at: string;
+  completed_at: string | null;
   type: "full" | "scholarship" | null;
   courses: {
     title: string;
@@ -33,6 +34,7 @@ interface CourseProgress {
 
 interface CertRow {
   course_id: string;
+  enrollment_id: string | null;
 }
 
 function PayBadge({ type }: { type: "full" | "scholarship" | null | string }) {
@@ -59,8 +61,9 @@ function ProgressBar({ pct }: { pct: number }) {
 
 export default function MyCoursesPage() {
   const [enrollments, setEnrollments] = useState<EnrolledCourse[]>([]);
+  // Progress is keyed by enrollment (one run), not by course.
   const [progressMap, setProgressMap] = useState<Record<string, CourseProgress>>({});
-  const [certCourseIds, setCertCourseIds] = useState<Set<string>>(new Set());
+  const [certs, setCerts] = useState<CertRow[]>([]);
   const [loading, setLoading] = useState(true);
   const router = useRouter();
 
@@ -76,24 +79,23 @@ export default function MyCoursesPage() {
           .catch(() => []),
         supabase
           .from("certificates")
-          .select("course_id")
+          .select("course_id, enrollment_id, status")
           .eq("student_id", user.id)
           .eq("status", "active"),
       ]);
 
       const list = enrollResult as unknown as EnrolledCourse[];
-      const certs = (certsResult.data ?? []) as CertRow[];
       setEnrollments(list);
-      setCertCourseIds(new Set(certs.map((c) => c.course_id)));
+      setCerts((certsResult.data ?? []) as CertRow[]);
       setLoading(false);
 
-      // Fetch progress for each enrolled course
+      // Fetch progress for each enrollment (each run has its own progress)
       const entries = await Promise.all(
         list.map(async (enr) => {
           try {
-            const res = await fetch(`/api/progress?courseId=${enr.course_id}`);
+            const res = await fetch(`/api/progress?courseId=${enr.course_id}&enrollmentId=${enr.id}`);
             if (!res.ok) return null;
-            return [enr.course_id, await res.json() as CourseProgress] as [string, CourseProgress];
+            return [enr.id, await res.json() as CourseProgress] as [string, CourseProgress];
           } catch { return null; }
         })
       );
@@ -148,13 +150,18 @@ export default function MyCoursesPage() {
           {enrollments.map((enr) => {
             const course = enr.courses;
             if (!course) return null;
-            const prog = progressMap[enr.course_id];
+            const prog = progressMap[enr.id];
             const pct = prog?.completionPercent ?? 0;
             const done = prog?.completedLessons ?? 0;
             const total = prog?.totalLessons ?? 0;
             const nextLessonId = prog?.nextLessonId;
             const nextLessonTitle = prog?.nextLessonTitle;
-            const hasCert = certCourseIds.has(enr.course_id);
+            // A certificate belongs to one run. A certificate with no run link (issued by hand)
+            // counts for the course's finished run.
+            const hasCert = certs.some((c) =>
+              c.course_id === enr.course_id &&
+              (c.enrollment_id ? c.enrollment_id === enr.id : enr.completed_at !== null)
+            );
             const thumbnail = course.thumbnail_url ?? course.cover_image_url;
 
             return (
